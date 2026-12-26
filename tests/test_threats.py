@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -171,6 +172,20 @@ class DisguiseTest(Tmp):
         self.assertFalse(any(c.endswith("helper") for c in calls))         # unrelated tools are not even checked
         self.assertEqual(len(d["ioc"]), 1)
         self.assertEqual(d["iocUpdated"], "2026-10-21")
+
+    def test_python_cache_is_not_an_app(self):
+        # Apple の Python のキャッシュは Xcode.app という名前のフォルダを作る。.pyc だけなら出さず、ほかの物が混ざれば出す
+        root = os.path.join(self.root, "Caches")
+        self.write("Caches/com.apple.python/Applications/Xcode.app/Contents/a.cpython-39.pyc", "x")
+
+        def fakes():
+            with FakeSignatures({}, default=ADHOC), mock.patch.object(cx, "PYCACHE", root + "/com.apple.python"):
+                return len(cx.disguise(ioc={}, roots=[(root, 3)], procs=[], app_dirs=())["fakes"])
+        self.assertEqual(fakes(), 0)
+        self.write("Caches/com.apple.python/Applications/Xcode.app/Contents/MacOS/Xcode", "#!/bin/sh")
+        self.assertEqual(fakes(), 1)
+        self.write("Caches/com.apple.other/Xcode.app/Contents/a.pyc", "x")  # ほかの場所なら .pyc だけでも出す
+        self.assertEqual(fakes(), 2)
 
     def test_wallet_and_running(self):
         self.write("Apps/Exodus.app/Contents/Info.plist")

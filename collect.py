@@ -446,10 +446,15 @@ def rule_secrets(rule):
 
 
 def claude_settings_files(roots):
-    """Claude Code の設定ファイル。自分全体の分と、走査範囲の中にあるプロジェクトの分。"""
+    """Claude Code の設定ファイル。自分全体の分と、走査範囲の中にあるプロジェクトの分。
+    走査範囲より上のフォルダ（ホームの手前まで）で Claude Code を開いている場合もあるので、その .claude も見る。"""
     files = [os.path.join(HOME, ".claude", n) for n in ("settings.json", "settings.local.json")]
     for root in roots:
-        root = os.path.expanduser(root)
+        root = os.path.abspath(os.path.expanduser(root))
+        up = os.path.dirname(root)
+        while up.startswith(HOME + os.sep):
+            files += [os.path.join(up, ".claude", n) for n in ("settings.json", "settings.local.json")]
+            up = os.path.dirname(up)
         for dp, dns, fns in os.walk(root):
             dns[:] = [d for d in dns if d not in SKIP_DIRS]
             if os.path.basename(dp) == ".claude":

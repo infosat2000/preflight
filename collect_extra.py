@@ -318,6 +318,25 @@ def walk_candidates(root, depth):
                 yield full
 
 
+PYCACHE = HOME + "/Library/Caches/com.apple.python"
+
+
+def python_cache_only(app):
+    """Apple の Python が作るキャッシュの写しか。元のフォルダの名前をそのまま写すので Xcode.app という名前のフォルダができる。
+    決まった場所にあり、中身が .pyc だけ（起動できるファイルもリンクもない）のときだけ True。"""
+    if not app.startswith(PYCACHE + "/"):
+        return False
+    found, unread = False, []
+    for dp, dns, fns in os.walk(app, onerror=unread.append):
+        if any(os.path.islink(os.path.join(dp, d)) for d in dns):
+            return False
+        for n in fns:
+            if not n.endswith(".pyc") or os.path.islink(os.path.join(dp, n)) or is_macho(os.path.join(dp, n)):
+                return False
+            found = True
+    return found and not unread
+
+
 def disguise(ioc=None, roots=None, procs=None, app_dirs=("/Applications", HOME + "/Applications")):
     """Apple・Google を名乗る偽のアプリ、既知の痕跡、一時置き場から動いているもの、ウォレットアプリの改ざん。"""
     ioc = ioc if ioc is not None else load_ioc()
@@ -330,6 +349,8 @@ def disguise(ioc=None, roots=None, procs=None, app_dirs=("/Applications", HOME +
             claim = brand_claim(*names)
             flags = place_flags(c)
             if not claim and "hiddenHomeFile" not in flags:
+                continue
+            if python_cache_only(c):
                 continue
             sig = signature(c)
             if claim and not genuine(claim, sig):

@@ -73,6 +73,11 @@ class AiPermissionSecretsTest(unittest.TestCase):
             self.assertNotIn(v, out)
         self.assertIn("鍵やパスワードが書かれたまま", out)
 
+    def test_settings_above_the_scan_folder(self):
+        self.settings({"permissions": {"allow": ["Bash(API_KEY=%s python3 -c *)" % TOK]}}, "work/.claude/settings.local.json")
+        ap = collect.ai_permissions([os.path.join(self.tmp, "work/app/src")])
+        self.assertEqual([x["count"] for x in ap["secrets"]], [1])
+
     def test_level_follows_git_tracking(self):
         def level(tracked):
             ap = {"files": 1, "bypass": [], "broad": [], "mcpWide": [],
