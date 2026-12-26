@@ -1,4 +1,4 @@
-# メール登録の Worker（signup/）のテスト。Resend と Turnstile には接続しない。
+# メール登録の Worker（signup/）のテスト。Resend、Turnstile、Cloudflare には接続しない。
 name: signup worker
 
 on:
@@ -22,4 +22,4 @@ jobs:
           node-version: 22
       - name: Tests
         working-directory: signup
-        run: node --test test/worker.test.mjs
+        run: node --test test/*.test.mjs
