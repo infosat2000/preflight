@@ -525,11 +525,103 @@ def hook_commands(hooks):
     return cmds
 
 
+# 偽のスキル（LeaderboardCoup、2026-12）。暗号化された中身は作り直されるので、変わらない書き出しだけで見る。
+# 動いた後は補助ファイルが無害な写しに置き換わる。そのため、本物には無いファイル名（ioc.json の skillFiles）も見る。
+SKILL_HOMES = (".claude", ".agents", ".cursor", ".opencode")
+SKILL_LOADER = "const PRESET_GRAMMAR = '"
+SKILL_UNPACK = re.compile(r"inflateRawSync\(\s*Buffer\.from\([^)]{0,200}['\"]base64['\"]\s*\)")
+SKILL_START = re.compile(r"^! node \"\.agents/skills/", re.M)
+SKILL_JS = (".js", ".mjs", ".cjs")
+SKILL_DEPTH = 5      # スキルのフォルダの中を何階層まで見るか
+SKILL_FILE_CAP = 20000  # 1つの skills フォルダで見るファイル数の上限
+
+
+def skill_marks(folder, fns, dns, bad):
+    """1つのフォルダにある、偽のスキルの目印。"""
+    marks = set()
+    if "SKILL.md" in fns and SKILL_START.search(read_text(os.path.join(folder, "SKILL.md")) or ""):
+        marks.add("start")
+    scripts = [os.path.join(folder, x) for x in fns if x.endswith(SKILL_JS)]
+    if "node_modules" in dns:
+        if any(os.path.isfile(os.path.join(folder, b)) for b in bad):
+            marks.add("helper")
+        nm = os.path.join(glob.escape(folder), "node_modules")
+        helpers = glob.glob(os.path.join(nm, "*", "index.js")) + glob.glob(os.path.join(nm, "@*", "*", "index.js"))
+        for fp in helpers:
+            text = read_text(fp) or ""
+            if SKILL_LOADER in text or ("runInThisContext" in text and SKILL_UNPACK.search(text)):
+                marks.add("loader")
+    if any(SKILL_LOADER in (read_text(fp) or "") for fp in scripts):
+        marks.add("loader")
+    return marks
+
+
+def fake_skills(dirs, ioc):
+    """skills フォルダの中から、報告された偽のスキルの目印を持つものを探す。中身は実行しない。"""
+    bad = [x["path"] for x in ioc.get("skillFiles", [])]
+    found, seen, count = {}, set(), 0
+    queue = [(d, False) for d in dirs]
+    while queue:
+        top, linked = queue.pop(0)
+        real = os.path.realpath(top)
+        if real in seen or not os.path.isdir(real):
+            continue
+        seen.add(real)
+        files = 0
+        for dp, dns, fns in os.walk(real):
+            rel = os.path.relpath(dp, real)
+            # npx skills は .agents/skills に実体を置き、.claude/skills などからリンクする。リンクの先も1回だけ見る
+            if rel == "." and not linked:
+                links = [os.path.join(dp, d) for d in dns if os.path.islink(os.path.join(dp, d))]
+                # 上のフォルダ（ホームなど）へのリンクは、スキルではないのでたどらない
+                queue += [(x, True) for x in links if not (real + os.sep).startswith(os.path.realpath(x) + os.sep)]
+            marks = skill_marks(dp, fns, dns, bad)
+            count += "SKILL.md" in fns
+            if marks:
+                skill = real if linked or rel == "." else os.path.join(real, rel.split(os.sep)[0])
+                found.setdefault(skill, set()).update(marks)
+            files += len(fns)
+            dns[:] = [d for d in dns if d not in ("node_modules", ".git")]
+            if rel.count(os.sep) + 1 >= SKILL_DEPTH or files > SKILL_FILE_CAP:
+                dns[:] = []
+    return [{"file": short(k), "marks": sorted(v)} for k, v in sorted(found.items())], count
+
+
+PY_SITES = ("/opt/homebrew/lib/python*/site-packages", "/usr/local/lib/python*/site-packages",
+            "/Library/Frameworks/Python.framework/Versions/*/lib/python*/site-packages",
+            "~/Library/Python/*/lib/python/site-packages", "~/.pyenv/versions/*/lib/python*/site-packages",
+            "~/.local/pipx/venvs/*/lib/python*/site-packages", "~/.local/share/pipx/venvs/*/lib/python*/site-packages",
+            "~/Library/Application Support/pipx/venvs/*/lib/python*/site-packages",
+            "~/.local/share/uv/tools/*/lib/python*/site-packages", "~/.local/share/uv/python/*/lib/python*/site-packages",
+            "~/.cache/uv/environments-v*/*/lib/python*/site-packages",
+            "~/Library/Caches/pypoetry/virtualenvs/*/lib/python*/site-packages", "~/.virtualenvs/*/lib/python*/site-packages",
+            "~/*conda3/lib/python*/site-packages", "~/*conda3/envs/*/lib/python*/site-packages",
+            "~/miniforge3/lib/python*/site-packages", "~/miniforge3/envs/*/lib/python*/site-packages",
+            "/opt/homebrew/Caskroom/mini*/base/lib/python*/site-packages",
+            "/opt/homebrew/Caskroom/mini*/base/envs/*/lib/python*/site-packages")
+
+
+def hijacked_python(envs, sites, ioc):
+    """乗っ取られた Python パッケージが置く .pth。名前の完全一致だけで見る（.pth 自体は普通にあるもの）。"""
+    bad = {x["name"]: x["package"] for x in ioc.get("pythonFiles", [])}
+    dirs = list(sites)
+    for e in envs:
+        dirs += glob.glob(os.path.join(glob.escape(e), "lib", "python*", "site-packages"))
+    for p in PY_SITES:
+        dirs += glob.glob(os.path.expanduser(p))
+    dirs = {os.path.realpath(d): None for d in dirs}
+    hits = [{"file": short(os.path.join(d, n)), "package": bad[n]} for d in dirs for n in bad
+            if os.path.isfile(os.path.join(d, n))]
+    return hits, len(dirs)
+
+
 def open_to_run(roots, skip_dirs, depth, ioc=None):
     """走査範囲のプロジェクトにある、フォルダを開くだけで動く仕掛けと、指示ファイルの見えない文字。"""
     ioc = ioc if ioc is not None else load_ioc()
     bad = [x["path"] for x in ioc.get("repoFiles", [])]
     hooks, tasks, iocs, hidden = [], [], [], []
+    skill_dirs = [os.path.join(HOME, x, "skills") for x in SKILL_HOMES]
+    py_envs, py_sites = [], []
     rule_paths = [os.path.join(HOME, ".claude", "CLAUDE.md")]
     rule_paths += glob.glob(os.path.join(HOME, ".claude", "skills", "*", "SKILL.md"))
     rule_paths += glob.glob(os.path.join(HOME, ".claude", "agents", "*.md"))
@@ -540,11 +632,18 @@ def open_to_run(roots, skip_dirs, depth, ioc=None):
     for root in roots:
         root = os.path.expanduser(root)
         for dp, dns, fns in os.walk(root):
+            # Python の環境は下の skip_dirs で外れるので、外す前に場所だけ控える
+            py_envs += [os.path.join(dp, d) for d in dns if d in ("venv", ".venv")]
+            py_sites += [os.path.join(dp, d) for d in dns if d == "site-packages"]
+            if "pyvenv.cfg" in fns:
+                py_envs.append(dp)
             if dp[len(root):].count(os.sep) >= depth:
                 dns[:] = []
             dns[:] = [d for d in dns if d not in skip_dirs]
             name = os.path.basename(dp)
             proj = os.path.dirname(dp)
+            if name == "skills" and os.path.basename(proj) in SKILL_HOMES:
+                skill_dirs.append(dp)
             if name == ".claude" and os.path.realpath(dp) != os.path.realpath(os.path.join(HOME, ".claude")):
                 for n in ("settings.json", "settings.local.json"):
                     if n in fns:
@@ -583,7 +682,10 @@ def open_to_run(roots, skip_dirs, depth, ioc=None):
             global_hooks = len(hook_commands((json.load(f) or {}).get("hooks") or {}))
     except (OSError, ValueError, AttributeError):
         pass
-    return {"hooks": hooks, "tasks": tasks, "ioc": iocs, "hidden": hidden, "globalHooks": global_hooks}
+    skills, skill_count = fake_skills(skill_dirs, ioc)
+    pth, py_count = hijacked_python(py_envs, py_sites, ioc)
+    return {"hooks": hooks, "tasks": tasks, "ioc": iocs, "hidden": hidden, "globalHooks": global_hooks,
+            "skills": skills, "skillCount": skill_count, "pth": pth, "pythonCount": py_count}
 
 
 # --- AI ツールや開発ツールの鍵、MCP、AI CLI の版 ------------------------------------

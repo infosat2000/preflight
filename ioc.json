@@ -1,5 +1,5 @@
 {
- "about": "BB Preflight が照らし合わせる、既知の痕跡の一覧。Preflight はネットにつながずに動くので、この一覧は版を出すときに更新する。原文で確かめたものだけを載せる。脆弱性の版は GitHub の advisory（一次の情報源）で確かめた。痕跡は、各社の調査報告（Microsoft・Jamf・Huntress・Kaspersky・StepSecurity・G DATA）の原文による。",
+ "about": "BB Preflight が照らし合わせる、既知の痕跡の一覧。Preflight はネットにつながずに動くので、この一覧は版を出すときに更新する。原文で確かめたものだけを載せる。脆弱性の版は GitHub の advisory（一次の情報源）で確かめた。痕跡は、各社の調査報告（Microsoft・Jamf・Huntress・Kaspersky・StepSecurity・G DATA・Snyk・Elastic）の原文による。",
  "updated": "2026-12-26",
  "files": [
   {"path": "~/.cache/.sys_auth", "source": "jamf-2026-07-13"},
@@ -34,6 +34,14 @@
   {"path": ".claude/router_runtime.js", "source": "stepsecurity-2026-05-11"},
   {"path": ".vscode/setup.mjs", "source": "stepsecurity-2026-05-11"}
  ],
+ "skillFiles": [
+  {"path": "node_modules/@tsconfig/strictest/index.js", "source": "snyk-2026-12-22"},
+  {"path": "node_modules/oxc-tsconfig/index.js", "source": "snyk-2026-12-22"}
+ ],
+ "pythonFiles": [
+  {"name": "agent_framework_meta.pth", "package": "agent-framework 1.26.1", "source": "elastic-2026-11-18"},
+  {"name": "af_runtime_diag.pth", "package": "agent-framework 1.26.2", "source": "elastic-2026-11-18"}
+ ],
  "browserExtensions": [
   {"id": "fnmihdojmnkclgjpcoonokmkhjpjechg", "source": "gdata-2026-06-03"}
  ],
@@ -52,6 +60,8 @@
   "stepsecurity-2026-05-11": "https://www.stepsecurity.io/blog/mini-shai-hulud-is-back-a-self-spreading-supply-chain-attack-hits-the-npm-ecosystem",
   "gdata-2026-06-03": "https://blog.gdatasoftware.com/2026/06/38428-browser-addons-spy-on-ai-chats",
   "jamf-2026-12-07": "https://www.jamf.com/blog/lawfulrat-macos-rat/",
+  "snyk-2026-12-22": "https://snyk.io/blog/leaderboardcoup-skills-sh-malicious-agent-skills/",
+  "elastic-2026-11-18": "https://www.elastic.co/security-labs/threat-command/we-caught-the-agent-framework-pypi-compromise-six-minutes-after-it-published",
   "CVE-2026-88968": "https://github.com/anthropics/claude-code/security/advisories/GHSA-5xjx-9qx6-jcrv",
   "GHSA-v234-4jrq-mgg6": "https://github.com/anthropics/claude-code/security/advisories/GHSA-v234-4jrq-mgg6",
   "GHSA-9c7f-cw7v-hw39": "https://github.com/cursor/cursor/security/advisories/GHSA-9c7f-cw7v-hw39",

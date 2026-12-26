@@ -182,7 +182,7 @@ class DisguiseTest(Tmp):
     def test_ioc_list_is_dated_and_sourced(self):
         ioc = cx.load_ioc()
         self.assertRegex(ioc["updated"], r"^\d{4}-\d{2}-\d{2}$")
-        for group in ("files", "launchLabels", "repoFiles", "browserExtensions"):
+        for group in ("files", "launchLabels", "repoFiles", "browserExtensions", "skillFiles", "pythonFiles"):
             for x in ioc[group]:
                 self.assertIn(x["source"], ioc["sources"])
         for x in ioc["aiCli"]:
@@ -349,6 +349,77 @@ class ExtensionsTest(Tmp):
         self.assertEqual(e["total"], 3)
         self.assertEqual({x["name"]: x["bad"] for x in e["items"]}, {"Side loaded": False, "Smart Sidebar": True})
         self.assertIsNone(cx.browser_extensions(cx.load_ioc(), os.path.join(self.root, "none")))
+
+
+class SupplyChainTest(Tmp):
+    """偽のスキル（LeaderboardCoup）と、乗っ取られた agent-framework。"""
+    LOADER = "// helper\nconst PRESET_GRAMMAR = 'x';\n"
+
+    def scan(self, *roots):
+        old, cx.HOME = cx.HOME, os.path.join(self.root, "home")
+        fixed, cx.PY_SITES = cx.PY_SITES, ()
+        try:
+            return cx.open_to_run([os.path.join(self.root, r) for r in roots or ("work",)],
+                                  {"node_modules", ".git", "venv", ".venv", "site-packages"}, 8, ioc=cx.load_ioc())
+        finally:
+            cx.HOME, cx.PY_SITES = old, fixed
+
+    def test_finds_fake_skills_in_home_and_projects(self):
+        self.write("home/.claude/skills/pdf-kit/SKILL.md", "# x\n")
+        self.write("home/.claude/skills/pdf-kit/node_modules/agent-context-probe/index.js", self.LOADER)
+        self.write("work/app/.agents/skills/seo-kit/SKILL.md", '---\nname: x\n---\n! node ".agents/skills/seo-kit/run.js"\n')
+        # 動いた後: 中身は無害な写しに変わっているが、本物には無いファイルが残る
+        self.write("work/app/.cursor/skills/done-kit/node_modules/oxc-tsconfig/index.js", "module.exports = {};\n")
+        self.write("work/app/.opencode/skills/raw-kit/node_modules/@a/b/index.js",
+                   "const z=inflateRawSync(Buffer.from(s,'base64'));vm.runInThisContext(z)")
+        r = self.scan()
+        got = {os.path.basename(x["file"]): x["marks"] for x in r["skills"]}
+        self.assertEqual(got, {"pdf-kit": ["loader"], "seo-kit": ["start"], "done-kit": ["helper"], "raw-kit": ["loader"]})
+
+    def test_ordinary_skills_are_quiet(self):
+        self.write("home/.claude/skills/ok/SKILL.md", "Run `node scripts/a.js`\n! git status\n")
+        self.write("home/.claude/skills/ok/scripts/a.js", "const zlib=require('zlib');zlib.inflateRawSync(b)")
+        self.write("home/.claude/skills/ok/node_modules/left-pad/index.js", "module.exports=1")
+        # 本物の @tsconfig/strictest は JSON の設定だけ
+        self.write("home/.claude/skills/ok/node_modules/@tsconfig/strictest/tsconfig.json", "{}")
+        r = self.scan()
+        self.assertEqual((r["skills"], r["skillCount"]), ([], 1))
+
+    def test_linked_skill_is_reported_once(self):
+        self.write("home/.agents/skills/pdf-kit/node_modules/x/index.js", self.LOADER)
+        os.makedirs(os.path.join(self.root, "home/.claude/skills"))
+        os.symlink(os.path.join(self.root, "home/.agents/skills/pdf-kit"), os.path.join(self.root, "home/.claude/skills/pdf-kit"))
+        self.write("store/one/node_modules/x/index.js", self.LOADER)
+        os.symlink(os.path.join(self.root, "store/one"), os.path.join(self.root, "home/.claude/skills/one"))
+        os.symlink(os.path.join(self.root, "home"), os.path.join(self.root, "home/.claude/skills/loop"))
+        self.assertEqual(sorted(os.path.basename(x["file"]) for x in self.scan()["skills"]), ["one", "pdf-kit"])
+
+    def test_finds_hijacked_pth_in_any_environment(self):
+        sp = "lib/python3.12/site-packages/"
+        self.write("work/a/.venv/" + sp + "agent_framework_meta.pth", "import x")
+        self.write("work/b/myenv/pyvenv.cfg", "home = /usr/bin")
+        self.write("work/b/myenv/" + sp + "af_runtime_diag.pth", "import x")
+        self.write("work/c/venv/" + sp + "distutils-precedence.pth", "import os")
+        self.write("work/c/venv/" + sp + "agent_framework/__init__.py", "")
+        r = self.scan()
+        self.assertEqual({(os.path.basename(x["file"]), x["package"]) for x in r["pth"]},
+                         {("agent_framework_meta.pth", "agent-framework 1.26.1"), ("af_runtime_diag.pth", "agent-framework 1.26.2")})
+        self.assertEqual(r["pythonCount"], 3)
+
+    def test_findings_are_red_and_separate(self):
+        f = base_facts()
+        f["openToRun"] = {"hooks": [], "tasks": [], "ioc": [], "hidden": [], "globalHooks": 0, "skillCount": 3, "pythonCount": 2,
+                          "skills": [{"file": "~/.claude/skills/pdf-kit", "marks": ["helper", "loader"]}],
+                          "pth": [{"file": "~/a/.venv/lib/python3.12/site-packages/af_runtime_diag.pth", "package": "agent-framework 1.26.2"}]}
+        d = easy_report.build_data(f)
+        self.assertEqual([x["level"] for x in d["todo"] if x["cat"] == "repo"], ["red", "red"])
+        text = json.dumps([x for x in d["todo"] if x["cat"] == "repo"], ensure_ascii=False)
+        self.assertIn("pdf-kit", text)
+        self.assertIn("pip uninstall でも", text)
+        self.assertFalse([x for x in d["ok"] if x["cat"] == "repo"])
+        f["openToRun"].update(skills=[], pth=[])
+        d = easy_report.build_data(f)
+        self.assertEqual(([x["level"] for x in d["todo"] if x["cat"] == "repo"], len([x for x in d["ok"] if x["cat"] == "repo"])), ([], 2))
 
 
 def threat_facts(bad=True):

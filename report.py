@@ -50,6 +50,14 @@ def threat_lines(facts, L, T):
         L.append(T("- 開くだけで動く仕掛け: Claude のフック %d 件・folderOpen のタスク %d 件・ワームのファイル名 %d 件・見えない文字 %d 件（~/.claude の全体フック %d 個は数えるだけ）",
                    "- Open-to-run: Claude hooks %d, folderOpen tasks %d, worm file names %d, hidden characters %d (%d global hooks in ~/.claude only counted)") % (
             len(o.get("hooks", [])), len(o.get("tasks", [])), len(o.get("ioc", [])), len(o.get("hidden", [])), o.get("globalHooks", 0)))
+        if "skills" in o:
+            L.append(T("- 偽スキルと乗っ取られた Python: スキル %d 個のうち一致 %d 件・Python の環境 %d か所のうち一致 %d 件",
+                       "- Fake skills and hijacked Python: %d skills checked, %d matched; %d Python environments checked, %d matched") % (
+                o.get("skillCount", 0), len(o["skills"]), o.get("pythonCount", 0), len(o.get("pth", []))))
+            for x in o["skills"]:
+                L.append("  - `%s` (%s)" % (x["file"], ", ".join(x["marks"])))
+            for x in o.get("pth", []):
+                L.append("  - `%s` (%s)" % (x["file"], x["package"]))
     k = facts.get("aiKeys")
     if k:
         L.append(T("- AI ツールの鍵と版: 鍵のファイル %d 個・MCP %d 個（平文の鍵あり %d・http %d・版を固定しない %d）・%s",
