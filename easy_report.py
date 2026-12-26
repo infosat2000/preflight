@@ -136,6 +136,11 @@ SECRET_KINDS = {
     "openai": t("OpenAI の API キー", "OpenAI API key"),
     "openrouter": t("OpenRouter の API キー", "OpenRouter API key"),
     "private_key": t("秘密鍵", "private key"),
+    "google": t("Google の API キー", "Google API key"),
+    "slack": t("Slack のトークン", "Slack token"),
+    "gitlab": t("GitLab のトークン", "GitLab token"),
+    "token": t("トークンや API キーらしい値", "what looks like a token or API key"),
+    "password": t("パスワードらしい値", "what looks like a password"),
 }
 
 # 「システム設定 → 一般 → 共有」の中で、オフにするスイッチの名前
@@ -751,6 +756,38 @@ def more_findings(facts, todo, good):
                          "具体的なコマンドに絞った形で提案してください。設定ファイルを書き換える前に、変更の案を見せて私に確かめてください。" % where["ja"],
                          "My Claude Code settings (%s) allow running anything without asking. Suggest a narrower set of rules, limited to "
                          "specific commands I actually use. Show me the proposed changes before editing any settings file." % where["en"])))
+        held = ap.get("secrets") or []
+        if held:
+            tracked = any(h.get("gitTracked") is True for h in held)
+            n = sum(h.get("count", 1) for h in held)
+            where = join([same(h["file"]) for h in held])
+            todo.append(finding(
+                "aiperm", RED if tracked else YELLOW,
+                t("AI の許可リストに、鍵やパスワードが書かれたまま残っています", "Keys or passwords are sitting in the AI's allow list"),
+                cat_text(t("Claude Code の設定ファイルの許可ルール %d 件に、" % n, "%d permission rule%s in Claude Code's settings contain%s " % (
+                    n, "" if n == 1 else "s", "s" if n == 1 else "")), join(key_kinds(held)),
+                         t("が入っています: ", ": "), where, t("。", ". "), why_loose(held)),
+                t("コマンドの確認画面で「今後は聞かない」を選ぶと、そのコマンドが許可ルールとしてそのまま保存されます。コマンドに鍵を直接書いていると、鍵も一緒に残ります。"
+                  "設定ファイルごと公開リポジトリに上げてしまい、鍵が漏れた例が、2026年11月に1,000件を超えるリポジトリで報告されています。",
+                  "When you choose \"don't ask again\", Claude Code saves that command as a rule, word for word. If a key was typed in the command, "
+                  "the key is saved too. In November 2026, researchers reported more than 1,000 public repositories leaking keys this way."),
+                t("先に鍵を作り直し、次にルールを消します。Git で追跡しているなら、追跡からも外します。ルールを消しても、Git の履歴には古い鍵が残るので、作り直しが先です。",
+                  "Replace the key first, then delete the rule. If Git tracks the file, stop tracking it too. Deleting the rule does not remove the "
+                  "old key from Git history, so replacing it comes first."),
+                steps=[t("その鍵の発行元（サービスの管理画面）で新しい鍵を作り、古い鍵を無効にします", "Create a new key at the service that issued it, and revoke the old one"),
+                       t("Claude Code で /permissions を開き、鍵が書かれたルールを消します", "Open /permissions in Claude Code and delete the rules that contain keys"),
+                       t("Git で追跡しているときは、.gitignore に .claude/settings.local.json を足し、git rm --cached で追跡から外します",
+                         "If Git tracks the file, add .claude/settings.local.json to .gitignore and stop tracking it with git rm --cached"),
+                       t("次からは、鍵をコマンドに直接書かず、環境変数やキーチェーンから読ませます", "From now on, read keys from environment variables or Keychain instead of typing them in commands"),
+                       RECHECK],
+                time=t("約15分", "About 15 min"),
+                keep=t("もう無効にした鍵や、この Mac の中だけで使う値なら、急ぐ必要はありません。ルールだけ消しておきます",
+                       "If the key is already revoked, or only works on this Mac, there is no rush. Just delete the rule"),
+                ask_ai=t("Claude Code の設定（%s）の許可ルールに、鍵やパスワードが直接書かれています。値は画面に出さず、どのサービスの鍵かと、作り直す手順だけを教えてください。"
+                         "作り直しは私がします。終わったと伝えたら、そのルールを消す案を、値を伏せて見せてください。設定ファイルや Git を変える前に、私に確かめてください。" % where["ja"],
+                         "The permission rules in my Claude Code settings (%s) contain keys or passwords. Without showing the values, tell me which services "
+                         "they belong to and how to replace them. I will replace them myself. When I say it's done, show me which rules to delete, with the "
+                         "values hidden. Ask me before changing any settings file or Git." % where["en"])))
         wide = ap.get("mcpWide", [])
         if code or wide:
             code = list({b["rule"]: b for b in code}.values())   # 同じ許可が複数の設定ファイルにあっても1回だけ出す
@@ -779,7 +816,7 @@ def more_findings(facts, todo, good):
                          "必要なものだけに絞った許可の案を出してください。書き換える前に、案を見せて私に確かめてください。",
                          "My Claude Code allow list has broad rules that let it run any python3 or node command. Look at the commands I "
                          "actually used recently and propose narrower rules. Show me the proposal before changing anything.")))
-        if not (ap.get("bypass") or anyc or code or wide):
+        if not (ap.get("bypass") or anyc or code or wide or held):
             good("aiperm", t("Claude Code の許可に、確認なしで何でもできるような広すぎるものはありませんでした（設定ファイル %d 件）。" % ap["files"],
                              "Claude Code's permissions include nothing broad enough to do anything without asking (%d settings file%s)."
                              % (ap["files"], "" if ap["files"] == 1 else "s")))
@@ -1629,6 +1666,9 @@ STRIX_RULES = t("Strix は、向けた相手に本当に攻撃を試す道具で
 STRIX_GUIDE = "https://github.com/infosat2000/preflight/blob/main/docs/strix-guide.md"
 
 
+SANDBOX_GUIDE = "https://code.claude.com/docs/en/sandbox-setup"
+
+
 def next_steps(facts):
     """このMacの問題ではないが、使っている人の役に立つ次の一歩（任意）。赤・黄の数や総合判定には入れない。
     自分の公開サイトを台帳に書いていて、Strix の結果がまだないとき、自分のアプリの穴を AI に探してもらう方法を案内する。"""
@@ -1671,6 +1711,26 @@ def next_steps(facts):
                        "Follow its three rules and walk me through it step by step, starting with making a copy of my app. "
                        "Show me each command and ask me before installing or running anything. Never point it at a live site or other folders, "
                        "and never show keys on screen or write them to files." % STRIX_GUIDE),
+        })
+    ap = facts.get("aiPermissions") or {}
+    if ap.get("readDeny") and ap.get("sandbox") is False:
+        res.append({
+            "cat": "aiperm", "level": "next", "effort": SELF, "link": SANDBOX_GUIDE,
+            "title": t("AI に読ませないファイルの指定を、サンドボックスで補う（任意）", "Back up your \"don't read\" rules with the sandbox (optional)"),
+            "what": t("Claude Code に、読ませないファイルの指定（Read の deny）があります。サンドボックスを有効にする設定は、読んだ設定ファイルの中にはありませんでした。",
+                      "Claude Code has rules for files it must not read (Read deny rules). None of the settings files we read turn the sandbox on."),
+            "why": t("公式の説明では、この指定は Claude のファイル読み取りと、cat や head など見分けられるコマンドに効きます。"
+                     "フォルダごとの grep や、自分でファイルを開く Python・Node のプログラムには効きません。サンドボックスを有効にすると、そうしたコマンドにも同じ指定が効きます。",
+                     "According to the official docs, these rules cover Claude's own file reading and commands it recognizes, such as cat and head. "
+                     "They do not cover a recursive grep, or Python and Node programs that open files themselves. With the sandbox on, the same rules apply to those too."),
+            "how": t("Claude Code で /sandbox を開き、サンドボックスを有効にします。", "Open /sandbox in Claude Code and turn the sandbox on."),
+            "time": t("約5分", "About 5 min"),
+            "keep": t("サンドボックスの中では動かないコマンドもあります。困ったら、同じ画面でいつでも戻せます",
+                      "Some commands don't work inside the sandbox. You can turn it off again from the same screen"),
+            "askAi": t("Claude Code のサンドボックスを有効にしたいです。次の公式の説明を読み、私のふだんの作業で動かなくなりそうなコマンドを先に教えてください: %s 。"
+                       "サンドボックスの外での再試行を切る設定についても説明してください。設定ファイルを書き換える前に、変更の案を見せて私に確かめてください。" % SANDBOX_GUIDE,
+                       "I want to turn on the Claude Code sandbox. Read the official guide and tell me first which of my usual commands may stop working: %s . "
+                       "Also explain the setting that turns off retries outside the sandbox. Show me the proposed change before editing any settings file." % SANDBOX_GUIDE),
         })
     if facts.get("urls"):
         res.append({

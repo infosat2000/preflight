@@ -396,6 +396,55 @@ GUARD_RULES = [re.compile(p) for p in (r"python[0-9.]*\s+-c\s*'?\s*\*", r"node\s
                                        r"(bash|sh|zsh)\s+-l?c\s*'?\s*\*", r"\beval\b", r"curl[^)]*\|\s*(sh|bash)")]
 
 
+# 許可ルールの中に残った認証情報（1.5.0）。「今後は聞かない」を選ぶと、そのとき動かしたコマンドが許可ルールとして
+# そのまま設定ファイルに書かれるので、コマンドに直接書いた鍵やパスワードも一緒に残る。
+RULE_KEYS = SECRET_PATTERNS + [("google", r"AIza[0-9A-Za-z_-]{35}"), ("slack", r"xox[abeprs]-[A-Za-z0-9-]{20,}"),
+                               ("gitlab", r"glpat-[A-Za-z0-9_-]{20,}")]
+_VALUE = r"""\\?["']?([^\s"'\\;|<>(),&]+)(\(?)"""
+# 名前は、鍵の名前として終わるものだけ（MAX_TOKENS・GIT_AUTHOR_NAME・KEYBOARD などは対象にしない）
+RULE_NAMED = re.compile(r"""(?<![A-Za-z0-9_-])((?:--)?(?:[A-Za-z][A-Za-z0-9]*[_-])*[A-Za-z]*?"""
+                        r"""(PASSWORD|PASSWD|PASSPHRASE|TOKEN|SECRET|API[_-]?KEY|ACCESS[_-]?KEY|SECRET[_-]?KEY|PRIVATE[_-]?KEY|AUTH[_-]?KEY))"""
+                        r"""\\?["']?(\s*[:=]\s*|\s+(?=[^\s:=-]))""" + _VALUE, re.I)
+RULE_BEARER = re.compile(r"\bBearer\s+" + _VALUE, re.I)
+RULE_BASIC = re.compile(r"\bAuthorization\\?[\"']?\s*:\s*\\?[\"']?Basic\s+" + _VALUE, re.I)
+RULE_USERPASS = re.compile(r"""://[^\s/:@"']+:([^\s/@"'\\)]+)@|\s(?:-u|--user)[\s=]+["']?[^\s/:@"']+:([^\s"'\\)]+)""")
+WEAK_VALUE = re.compile(r"^(password|passwd|postgres|root|admin|test|secret|changeme|redacted|null|none|true|false|undefined)[0-9!]{0,3}$", re.I)
+
+
+def literal_secret(v, strict):
+    """コマンドに直接書かれた秘密の値らしいか。変数・ワイルドカード・見本・ファイルの場所・プログラムの式は除く。
+    strict（鍵やトークン）は、16文字以上で英字と数字が混ざるものだけ。パスワードは8文字以上で、ただの単語でないもの。"""
+    v = re.sub(r"(:?\*)+$", "", v).rstrip(".,:")
+    if len(v) < (16 if strict else 8) or re.search(r"[$`*{}\[\]]", v) or PLACEHOLDER.search(v) or WEAK_VALUE.match(v):
+        return False
+    if re.match(r"(/|~|\.{1,2}/|[a-z]+://)", v) or re.search(r"\.(pem|key|json|ya?ml|env|txt|toml|ini|js|ts|py|sh|p8|p12|crt)$", v, re.I):
+        return False
+    # process.env.TOKEN のような、値ではなくプログラムの式
+    if re.match(r"(process\.env|os\.environ|import\.meta)\b", v) or re.match(r"^[A-Za-z_]+(\.[A-Za-z_]+)+$", v):
+        return False
+    if strict:
+        return bool(re.search(r"\d", v) and re.search(r"[A-Za-z]", v))
+    return bool(re.search(r"[^a-z_-]", v)) and not re.match(r"^[A-Z_]+$", v) and not v.isdigit()
+
+
+def rule_secrets(rule):
+    """許可ルール1つに書かれた認証情報の種類（値は返さない）。"""
+    kinds = {name for name, pat in RULE_KEYS for m in re.finditer(pat, rule) if not PLACEHOLDER.search(m.group(0))}
+    if not kinds:
+        for m in RULE_NAMED.finditer(rule):
+            if m.group(3).isspace() and not m.group(1).startswith("--"):
+                continue   # 「--password 値」だけ。空白で区切った単語の並び（grep password ファイル名 など）は見ない
+            pw = m.group(2).upper().startswith("PASS")
+            if not m.group(5) and literal_secret(m.group(4), not pw):
+                kinds.add("password" if pw else "token")
+        if any(not m.group(2) and literal_secret(m.group(1), True) for m in RULE_BEARER.finditer(rule)) \
+                or any(literal_secret(m.group(1), False) for m in RULE_BASIC.finditer(rule)):
+            kinds.add("token")
+        if any(literal_secret(m.group(1) or m.group(2), False) for m in RULE_USERPASS.finditer(rule)):
+            kinds.add("password")
+    return kinds
+
+
 def claude_settings_files(roots):
     """Claude Code の設定ファイル。自分全体の分と、走査範囲の中にあるプロジェクトの分。"""
     files = [os.path.join(HOME, ".claude", n) for n in ("settings.json", "settings.local.json")]
@@ -410,24 +459,31 @@ def claude_settings_files(roots):
 
 
 def ai_permissions(roots):
-    """Claude Code に与えている許可の広さ（読むだけ）。許可の文字列と設定ファイルの場所だけを記録する。"""
+    """Claude Code に与えている許可の広さ（読むだけ）。許可の文字列と設定ファイルの場所だけを記録する。
+    認証情報が書かれた許可は、文字列を伏せて、場所と種類と件数だけを記録する。"""
     files = claude_settings_files(roots)
-    bypass, broad = [], []
+    bypass, broad, secrets = [], [], []
+    read_deny, sandbox = False, False
     for fp in files:
         try:
             with open(fp, encoding="utf-8") as f:
-                perm = (json.load(f) or {}).get("permissions") or {}
-        except (OSError, ValueError, AttributeError):
+                conf = json.load(f) or {}
+            perm = conf.get("permissions") or {}
+            sandbox = sandbox or (conf.get("sandbox") or {}).get("enabled") is True
+            rules = {k: [x.strip() for x in perm.get(k) or [] if isinstance(x, str)] for k in ("allow", "ask", "deny")}
+        except (OSError, ValueError, AttributeError, TypeError):
             continue
+        read_deny = read_deny or any(re.match(r"Read(\(|$)", x) for x in rules["deny"])
+        found = {x: rule_secrets(x) for v in rules.values() for x in v}
+        found = {x: k for x, k in found.items() if k}
+        if found:
+            secrets.append(dict({"file": short(fp), "kinds": sorted(set().union(*found.values())), "count": len(found)}, **storage(fp)))
         if perm.get("defaultMode") == "bypassPermissions":
             bypass.append(short(fp))
-        for rule in perm.get("allow") or []:
-            if not isinstance(rule, str):
-                continue
-            r = rule.strip()
+        for r in rules["allow"]:
             kind = "any" if ANY_COMMAND.match(r) else "code" if (INTERPRETER.match(r) or any(g.search(r) for g in GUARD_RULES)) else None
             if kind:
-                broad.append({"file": short(fp), "rule": r, "kind": kind})
+                broad.append({"file": short(fp), "rule": r.split("(")[0] + "(…)" if r in found else r, "kind": kind})
     # MCP サーバーに、ホームフォルダ全体やディスク全体を渡していないか
     wide = []
     try:
@@ -442,7 +498,8 @@ def ai_permissions(roots):
         args = [os.path.expanduser(str(a)).rstrip("/") or "/" for a in ((conf or {}).get("args") or [])]
         if any(a in ("/", HOME, "/Users") for a in args) and name not in wide:
             wide.append(name)
-    return {"files": len(files), "bypass": bypass, "broad": broad, "mcpWide": wide}
+    return {"files": len(files), "bypass": bypass, "broad": broad, "mcpWide": wide,
+            "secrets": secrets, "readDeny": read_deny, "sandbox": sandbox}
 
 
 def is_oclp():
