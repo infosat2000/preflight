@@ -106,6 +106,37 @@ const T = {
 
 // 新しい版のお知らせ。notBefore より後に R2 の zip が置き換わるまでは送らない（古い zip を配らないように）
 export const NEWS = {
+  "1.5.0": {
+    notBefore: "2026-12-26T13:53:30Z", // 1.5.0 を main に入れた時刻
+    ja: {
+      subject: "BB Preflight 1.5.0 を出しました（この秋から冬の事件の跡を点検）",
+      body: (v) => [
+        "BB Preflight を 1.5.0 にしました。点検は21項目のまま、2026年9月から12月に報告された事件の跡も見るようにしました。",
+        "新しく見ること:\n・偽の AI スキル（LeaderboardCoup）が入っていないか\n・乗っ取られた Python の部品（agent-framework）の跡がないか\n・Claude Code の許可リストに、鍵やパスワードが残っていないか\n・Mac を狙うウイルス LawfulRAT の跡がないか\n・Claude Code や Cursor が、弱点を直した版になっているか",
+        "あわせて、Apple の Python が作るフォルダを「偽のアプリ」として赤にしていた誤りを直しました。",
+        "BB Preflight は、これまでどおり読むだけで、何も変えず、結果をどこかに送ることもありません。鍵やパスワードが見つかっても、記録するのは場所と種類だけです。",
+        "1.5.0 は、ここから受け取れます。あなた専用のリンクで、7日間、5回まで使えます。",
+        v.downloadUrl,
+        "入れ替え方:\n1. 受け取った zip を開くと、BB-Preflight フォルダができます。\n2. 前の版の BB-Preflight フォルダをゴミ箱に入れ、新しいフォルダを同じ場所に置きます。名前が「BB-Preflight 2」になっていたら、「BB-Preflight」に直してください。\n3. いつもどおり BB Preflight を開きます。台帳と前回の結果はそのまま残るので、書き直す必要はありません。",
+        `リンクの期限が切れたら、リンクを開くと新しいリンクを受け取れます。紹介ページで同じメールアドレスを入れ直しても届きます: ${v.siteBase}/ja/preflight/`,
+        ...(v.sourceUrl ? [`変更の記録（CHANGELOG）: ${v.sourceUrl}/blob/main/CHANGELOG.md`] : []),
+      ],
+    },
+    en: {
+      subject: "BB Preflight 1.5.0 is out (checks for traces of this fall's attacks)",
+      body: (v) => [
+        "BB Preflight 1.5.0 is out. It still has 21 checks, and now looks for traces of attacks reported from September to December 2026.",
+        "What's new:\n- Fake AI skills from the LeaderboardCoup campaign\n- Traces of the hijacked Python package agent-framework\n- Keys or passwords left in Claude Code's allow list\n- Traces of LawfulRAT, malware that targets Macs\n- Whether Claude Code and Cursor are on versions with known holes fixed",
+        "It also fixes a false alarm that flagged a folder made by Apple's own Python as a fake app.",
+        "As before, BB Preflight only reads. It changes nothing and sends your results nowhere. If it finds a key or password, it records only where it is and what kind it is.",
+        "Get 1.5.0 here. The link is just for you and works 5 times within 7 days.",
+        v.downloadUrl,
+        "To swap in the new version:\n1. Open the zip. You'll get a BB-Preflight folder.\n2. Move your old BB-Preflight folder to the Trash and put the new one in the same place. If it's called \"BB-Preflight 2\", rename it to \"BB-Preflight\".\n3. Open BB Preflight as usual. Your list and your last results stay where they are, so there's nothing to redo.",
+        `If the link expires, open it and you can ask for a new one. You can also enter the same email on the BB Preflight page again: ${v.siteBase}/en/preflight/`,
+        ...(v.sourceUrl ? [`What changed (CHANGELOG): ${v.sourceUrl}/blob/main/CHANGELOG.md`] : []),
+      ],
+    },
+  },
   "1.4.1": {
     notBefore: "2026-11-17T07:55:48Z", // 1.4.1 を main に入れた時刻
     ja: {
