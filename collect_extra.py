@@ -916,7 +916,8 @@ def ai_cli_versions(ioc=None, found=None):
     """AI の道具の版を読み、既知の脆弱性が直った版より古いかを記録する。macOS の版は見ない。"""
     ioc = ioc if ioc is not None else load_ioc()
     if found is None:
-        found = {"claude": claude_version(), "cursor": app_version("Cursor"), "gemini": gemini_version()}
+        found = {"claude": claude_version(), "claude-desktop": app_version("Claude"),
+                 "cursor": app_version("Cursor"), "gemini": gemini_version()}
     res = []
     for x in ioc.get("aiCli", []):
         v = found.get(x["tool"]) or ""

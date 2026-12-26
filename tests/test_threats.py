@@ -281,9 +281,9 @@ class AiKeysTest(Tmp):
         self.assertNotIn("ghp_realvalue123", json.dumps(list(m.values())))
 
     def test_ai_cli_versions(self):
-        res = {x["tool"]: x["old"] for x in cx.ai_cli_versions(cx.load_ioc(), {"claude": "2.1.83", "cursor": "2.5.1", "gemini": ""})}
-        self.assertEqual(res, {"claude": True, "cursor": False})
-        self.assertFalse(cx.ai_cli_versions(cx.load_ioc(), {"claude": "2.1.84"})[0]["old"])
+        res = {x["tool"]: x["old"] for x in cx.ai_cli_versions(cx.load_ioc(), {"claude": "2.1.250", "claude-desktop": "1.15961.9", "cursor": "3.33.0", "gemini": ""})}
+        self.assertEqual(res, {"claude": True, "claude-desktop": True, "cursor": False})
+        self.assertFalse(cx.ai_cli_versions(cx.load_ioc(), {"claude": "2.1.251"})[0]["old"])
         self.assertFalse(cx.ai_cli_versions(cx.load_ioc(), {"claude": "2.10.0"})[0]["old"])   # compared as numbers
 
 
