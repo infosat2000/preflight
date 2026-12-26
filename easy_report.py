@@ -136,6 +136,11 @@ SECRET_KINDS = {
     "openai": t("OpenAI の API キー", "OpenAI API key"),
     "openrouter": t("OpenRouter の API キー", "OpenRouter API key"),
     "private_key": t("秘密鍵", "private key"),
+    "google": t("Google の API キー", "Google API key"),
+    "slack": t("Slack のトークン", "Slack token"),
+    "gitlab": t("GitLab のトークン", "GitLab token"),
+    "token": t("トークンや API キーらしい値", "what looks like a token or API key"),
+    "password": t("パスワードらしい値", "what looks like a password"),
 }
 
 # 「システム設定 → 一般 → 共有」の中で、オフにするスイッチの名前
@@ -751,6 +756,38 @@ def more_findings(facts, todo, good):
                          "具体的なコマンドに絞った形で提案してください。設定ファイルを書き換える前に、変更の案を見せて私に確かめてください。" % where["ja"],
                          "My Claude Code settings (%s) allow running anything without asking. Suggest a narrower set of rules, limited to "
                          "specific commands I actually use. Show me the proposed changes before editing any settings file." % where["en"])))
+        held = ap.get("secrets") or []
+        if held:
+            tracked = any(h.get("gitTracked") is True for h in held)
+            n = sum(h.get("count", 1) for h in held)
+            where = join([same(h["file"]) for h in held])
+            todo.append(finding(
+                "aiperm", RED if tracked else YELLOW,
+                t("AI の許可リストに、鍵やパスワードが書かれたまま残っています", "Keys or passwords are sitting in the AI's allow list"),
+                cat_text(t("Claude Code の設定ファイルの許可ルール %d 件に、" % n, "%d permission rule%s in Claude Code's settings contain%s " % (
+                    n, "" if n == 1 else "s", "s" if n == 1 else "")), join(key_kinds(held)),
+                         t("が入っています: ", ": "), where, t("。", ". "), why_loose(held)),
+                t("コマンドの確認画面で「今後は聞かない」を選ぶと、そのコマンドが許可ルールとしてそのまま保存されます。コマンドに鍵を直接書いていると、鍵も一緒に残ります。"
+                  "設定ファイルごと公開リポジトリに上げてしまい、鍵が漏れた例が、2026年11月に1,000件を超えるリポジトリで報告されています。",
+                  "When you choose \"don't ask again\", Claude Code saves that command as a rule, word for word. If a key was typed in the command, "
+                  "the key is saved too. In November 2026, researchers reported more than 1,000 public repositories leaking keys this way."),
+                t("先に鍵を作り直し、次にルールを消します。Git で追跡しているなら、追跡からも外します。ルールを消しても、Git の履歴には古い鍵が残るので、作り直しが先です。",
+                  "Replace the key first, then delete the rule. If Git tracks the file, stop tracking it too. Deleting the rule does not remove the "
+                  "old key from Git history, so replacing it comes first."),
+                steps=[t("その鍵の発行元（サービスの管理画面）で新しい鍵を作り、古い鍵を無効にします", "Create a new key at the service that issued it, and revoke the old one"),
+                       t("Claude Code で /permissions を開き、鍵が書かれたルールを消します", "Open /permissions in Claude Code and delete the rules that contain keys"),
+                       t("Git で追跡しているときは、.gitignore に .claude/settings.local.json を足し、git rm --cached で追跡から外します",
+                         "If Git tracks the file, add .claude/settings.local.json to .gitignore and stop tracking it with git rm --cached"),
+                       t("次からは、鍵をコマンドに直接書かず、環境変数やキーチェーンから読ませます", "From now on, read keys from environment variables or Keychain instead of typing them in commands"),
+                       RECHECK],
+                time=t("約15分", "About 15 min"),
+                keep=t("もう無効にした鍵や、この Mac の中だけで使う値なら、急ぐ必要はありません。ルールだけ消しておきます",
+                       "If the key is already revoked, or only works on this Mac, there is no rush. Just delete the rule"),
+                ask_ai=t("Claude Code の設定（%s）の許可ルールに、鍵やパスワードが直接書かれています。値は画面に出さず、どのサービスの鍵かと、作り直す手順だけを教えてください。"
+                         "作り直しは私がします。終わったと伝えたら、そのルールを消す案を、値を伏せて見せてください。設定ファイルや Git を変える前に、私に確かめてください。" % where["ja"],
+                         "The permission rules in my Claude Code settings (%s) contain keys or passwords. Without showing the values, tell me which services "
+                         "they belong to and how to replace them. I will replace them myself. When I say it's done, show me which rules to delete, with the "
+                         "values hidden. Ask me before changing any settings file or Git." % where["en"])))
         wide = ap.get("mcpWide", [])
         if code or wide:
             code = list({b["rule"]: b for b in code}.values())   # 同じ許可が複数の設定ファイルにあっても1回だけ出す
@@ -779,7 +816,7 @@ def more_findings(facts, todo, good):
                          "必要なものだけに絞った許可の案を出してください。書き換える前に、案を見せて私に確かめてください。",
                          "My Claude Code allow list has broad rules that let it run any python3 or node command. Look at the commands I "
                          "actually used recently and propose narrower rules. Show me the proposal before changing anything.")))
-        if not (ap.get("bypass") or anyc or code or wide):
+        if not (ap.get("bypass") or anyc or code or wide or held):
             good("aiperm", t("Claude Code の許可に、確認なしで何でもできるような広すぎるものはありませんでした（設定ファイル %d 件）。" % ap["files"],
                              "Claude Code's permissions include nothing broad enough to do anything without asking (%d settings file%s)."
                              % (ap["files"], "" if ap["files"] == 1 else "s")))
@@ -1367,9 +1404,75 @@ def shell_findings(s, todo, good):
                         "No suspicious entries in your shell startup files (%d) or global git settings." % len(s.get("files") or [])))
 
 
+SKILL_MARK = {
+    "loader": t("隠したプログラムを戻して動かす部分", "code that unpacks and runs a hidden program"),
+    "helper": t("本物には無い補助ファイル", "a helper file the real package doesn't have"),
+    "start": t("読み込むだけで補助ファイルを動かす行", "a line that runs the helper as soon as the skill loads"),
+}
+
+
+def supply_findings(r, todo):
+    """偽のスキルと、乗っ取られた Python パッケージ。npm ワームとは被害も対処も違うので、文を分ける。"""
+    skills, pth = r.get("skills") or [], r.get("pth") or []
+    if skills:
+        files = ", ".join(x["file"] for x in skills)
+        todo.append(finding(
+            "repo", RED, t("偽の AI スキルの目印があります", "An AI skill matches a known fake"),
+            cat_text(t("次のスキルが、2026 年 12 月に報告された偽のスキル（LeaderboardCoup）の目印と一致しました: ",
+                       "These skills match the fake skills reported in December 2026 (LeaderboardCoup): "),
+                     listing([(x["file"], join([SKILL_MARK[m] for m in x["marks"]])) for x in skills])),
+            t("スキルの一覧サイト skills.sh で、人気があるように見せて配られていました。AI がスキルを使うと、付属のプログラムが動きます。"
+              "Snyk の調査では、Mac ではファイルや鍵は盗まれませんが、12 月 21 日以降の版は、Mac の名前やユーザー名などを外へ送ります。Windows では情報を盗むプログラムが動きます。",
+              "They were made to look popular on the skills.sh directory. When an AI uses the skill, a bundled program runs. According to Snyk, on a Mac it doesn't steal files or keys, "
+              "but versions from December 21 on send out details such as the Mac's name and your user name. On Windows it runs an information stealer."),
+            t("そのスキルを使うのをやめて、スキルのフォルダをゴミ箱に入れます。同じスキルを Windows でも使っていたら、その PC に保存していたパスワードと鍵は、別の機器から変えます。",
+              "Stop using the skill and move its folder to the Trash. If you also used it on Windows, change the passwords and keys saved on that PC from another device."),
+            HELP, [t("動いている AI エージェント（Claude Code・Cursor・Codex など）を終了します", "Quit any running AI agent (Claude Code, Cursor, Codex and so on)"),
+                   t("Finder で上のスキルのフォルダを開き、自分で入れたものか確かめます", "In Finder, open the skill folders listed above and check whether you installed them"),
+                   t("スキルのフォルダごとゴミ箱に入れます。.claude・.agents・.cursor などに同じ名前のフォルダがあれば、それも入れます",
+                     "Move the whole skill folder to the Trash. If the same name exists under .claude, .agents and .cursor, move each of them"),
+                   t("同じ配布元から入れたほかのスキルも、使うのをやめます", "Stop using other skills from the same source too"),
+                   RECHECK, NOT_AV],
+            time=t("約15分", "About 15 min"),
+            undo=t("ゴミ箱を空にする前なら、フォルダを元の場所に戻せます", "You can put the folder back until you empty the Trash"),
+            ask_ai=t("BB Preflight が、偽の AI スキル（LeaderboardCoup）の目印に一致するフォルダを見つけました: %s。これらのスキルを使わず、中のファイルを実行しないでください。"
+                     "ファイルを読むだけで、どの配布元からいつ入ったか、ほかの場所に同じスキルがないかを調べてください。"
+                     "動いた後は補助ファイルが無害な中身に置き換わるので、中身が無害に見えても安全とは判断しないでください。削除は私に確かめてから行ってください。" % files,
+                     "BB Preflight found folders that match a known fake AI skill (LeaderboardCoup): %s. Don't use these skills or run any file in them. "
+                     "By reading only, find where they came from, when they arrived, and whether the same skill exists elsewhere. "
+                     "After it runs, the helper file is replaced with a harmless copy, so don't conclude it's safe because the contents look harmless. Ask me before deleting anything." % files)))
+    if pth:
+        files = ", ".join(x["file"] for x in pth)
+        todo.append(finding(
+            "repo", RED, t("乗っ取られた Python パッケージが入っています", "A hijacked Python package is installed"),
+            cat_text(t("鍵を盗むプログラムを動かすファイルが見つかりました: ", "Files that start a key-stealing program were found: "),
+                     listing([(x["file"], same(x["package"])) for x in pth])),
+            t("2026 年 11 月 17 日に、Microsoft の agent-framework の偽の版（1.26.1 と 1.26.2）が配られました。入っていると、その環境の Python を起動するたびに、鍵や設定ファイルの中身が外へ送られます。",
+              "On November 17, 2026, hijacked versions (1.26.1 and 1.26.2) of Microsoft's agent-framework were published. Once installed, keys and settings are sent out every time that environment's Python starts."),
+            t("その環境の Python を起動せずに、見つかったファイルを取り除きます。この Mac から読めた鍵は漏れたものとして、作り直します。",
+              "Remove the files without starting that environment's Python. Treat every key readable on this Mac as leaked, and replace it."),
+            HELP, [t("その環境の python や pip を動かさないでください。pip uninstall でも Python が起動し、盗むプログラムが動きます",
+                     "Don't run python or pip in that environment. Even pip uninstall starts Python and runs the stealer"),
+                   t("AI エージェントや、その環境を使っているアプリ・サーバーを終了します", "Quit AI agents and any app or server that uses that environment"),
+                   t("venv なら環境のフォルダごと、それ以外なら上の .pth ファイルを、Finder でゴミ箱に入れます",
+                     "In Finder, move the whole environment folder to the Trash if it's a venv, or the .pth files above if it isn't"),
+                   t("GitHub・クラウド・AI の API キーなど、この Mac にあった鍵を無効にして作り直します", "Revoke and replace the keys kept on this Mac, such as GitHub, cloud and AI API keys"),
+                   t("入れ直すときは、Elastic が問題ないとしている 1.26.0 を指定します", "If you reinstall it, pin version 1.26.0, which Elastic lists as clean"),
+                   RECHECK, NOT_AV],
+            time=t("1時間〜", "1 hour or more"),
+            ask_ai=t("BB Preflight が、乗っ取られた Python パッケージ agent-framework のファイルを見つけました: %s。この環境の python・pip・uv run を絶対に起動しないでください（起動するだけで鍵が送られます）。"
+                     "Python を使わずにファイルを読むだけで、どのプロジェクトのものか、いつ入ったか、ほかの環境にもないかを調べ、作り直すべき鍵の種類と場所を一覧にしてください。"
+                     "鍵の値は画面に出さず、削除や鍵の作り直しは私に確かめてから行ってください。" % files,
+                     "BB Preflight found files from the hijacked Python package agent-framework: %s. Never start python, pip or uv run in this environment (starting it is enough to send keys out). "
+                     "Without using Python, read the files to find which project they belong to, when they arrived and whether other environments have them, and list the kinds and locations of keys to replace. "
+                     "Don't show key values, and ask me before deleting files or replacing keys." % files)))
+    return bool(skills or pth)
+
+
 def repo_findings(r, todo, good):
     if r is None:
         return
+    supply = supply_findings(r, todo)
     red = [(x["file"], t("ワームが置くファイルの名前", "a file name used by an npm worm")) for x in r.get("ioc") or []]
     red += [(x["file"], t("人の目に見えない指示", "instructions hidden from human eyes")) for x in r.get("hidden") or [] if "tags" in x["kinds"]]
     yellow = [(x["file"], cat_text(t("フック: ", "hooks: "), same(", ".join(x["events"])))) for x in r.get("hooks") or []]
@@ -1409,9 +1512,14 @@ def repo_findings(r, todo, good):
                      "git の履歴でいつ・誰が入れたのかを、実行せずに調べて説明してください。まだ何も変えないでください。" % ", ".join(x[0] for x in yellow),
                      "BB Preflight found settings that run things when a folder opens: %s. Without running anything, explain what each one runs, "
                      "and use git history to find when and by whom it was added. Don't change anything yet." % ", ".join(x[0] for x in yellow))))
-    if not red and not yellow:
+    if not red and not yellow and not supply:
         good("repo", t("走査範囲のプロジェクトと AI のメモリ・指示ファイルに、開くだけで動く仕掛けや、AI への見えない指示はありませんでした。",
                        "No open-to-run traps or hidden AI instructions were found in the projects we checked, or in your AI memory and instruction files."))
+    if not supply and "skills" in r:
+        good("repo", t("AI のスキル %d 個と Python の環境 %d か所に、報告済みの偽スキル（LeaderboardCoup）と乗っ取られた agent-framework の目印はありませんでした。"
+                       "照らし合わせたのはこの2件だけで、過去に動いたことがないという証明にはなりません。" % (r.get("skillCount") or 0, r.get("pythonCount") or 0),
+                       "None of your %d AI skills or %d Python environments match the reported fake skills (LeaderboardCoup) or the hijacked agent-framework. "
+                       "Only these two were checked, and this doesn't prove that they never ran." % (r.get("skillCount") or 0, r.get("pythonCount") or 0)))
 
 
 CRED_NAME = {"git": "Git", "npm": "npm", "gh": "GitHub CLI", "docker": "Docker", "netrc": ".netrc", "pypi": "PyPI",
@@ -1629,6 +1737,9 @@ STRIX_RULES = t("Strix は、向けた相手に本当に攻撃を試す道具で
 STRIX_GUIDE = "https://github.com/infosat2000/preflight/blob/main/docs/strix-guide.md"
 
 
+SANDBOX_GUIDE = "https://code.claude.com/docs/en/sandbox-setup"
+
+
 def next_steps(facts):
     """このMacの問題ではないが、使っている人の役に立つ次の一歩（任意）。赤・黄の数や総合判定には入れない。
     自分の公開サイトを台帳に書いていて、Strix の結果がまだないとき、自分のアプリの穴を AI に探してもらう方法を案内する。"""
@@ -1671,6 +1782,26 @@ def next_steps(facts):
                        "Follow its three rules and walk me through it step by step, starting with making a copy of my app. "
                        "Show me each command and ask me before installing or running anything. Never point it at a live site or other folders, "
                        "and never show keys on screen or write them to files." % STRIX_GUIDE),
+        })
+    ap = facts.get("aiPermissions") or {}
+    if ap.get("readDeny") and ap.get("sandbox") is False:
+        res.append({
+            "cat": "aiperm", "level": "next", "effort": SELF, "link": SANDBOX_GUIDE,
+            "title": t("AI に読ませないファイルの指定を、サンドボックスで補う（任意）", "Back up your \"don't read\" rules with the sandbox (optional)"),
+            "what": t("Claude Code に、読ませないファイルの指定（Read の deny）があります。サンドボックスを有効にする設定は、読んだ設定ファイルの中にはありませんでした。",
+                      "Claude Code has rules for files it must not read (Read deny rules). None of the settings files we read turn the sandbox on."),
+            "why": t("公式の説明では、この指定は Claude のファイル読み取りと、cat や head など見分けられるコマンドに効きます。"
+                     "フォルダごとの grep や、自分でファイルを開く Python・Node のプログラムには効きません。サンドボックスを有効にすると、そうしたコマンドにも同じ指定が効きます。",
+                     "According to the official docs, these rules cover Claude's own file reading and commands it recognizes, such as cat and head. "
+                     "They do not cover a recursive grep, or Python and Node programs that open files themselves. With the sandbox on, the same rules apply to those too."),
+            "how": t("Claude Code で /sandbox を開き、サンドボックスを有効にします。", "Open /sandbox in Claude Code and turn the sandbox on."),
+            "time": t("約5分", "About 5 min"),
+            "keep": t("サンドボックスの中では動かないコマンドもあります。困ったら、同じ画面でいつでも戻せます",
+                      "Some commands don't work inside the sandbox. You can turn it off again from the same screen"),
+            "askAi": t("Claude Code のサンドボックスを有効にしたいです。次の公式の説明を読み、私のふだんの作業で動かなくなりそうなコマンドを先に教えてください: %s 。"
+                       "サンドボックスの外での再試行を切る設定についても説明してください。設定ファイルを書き換える前に、変更の案を見せて私に確かめてください。" % SANDBOX_GUIDE,
+                       "I want to turn on the Claude Code sandbox. Read the official guide and tell me first which of my usual commands may stop working: %s . "
+                       "Also explain the setting that turns off retries outside the sandbox. Show me the proposed change before editing any settings file." % SANDBOX_GUIDE),
         })
     if facts.get("urls"):
         res.append({

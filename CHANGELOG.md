@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-26
+
+2026 年 9 月から 12 月に報告された事件をもとに、AI のスキル・Python のパッケージ・AI の許可ルールの点検を足した版。点検は21項目のまま、読み取り専用で、結果は Mac から出さない。
+
+### 追加
+- 偽の AI スキル（LeaderboardCoup、[Snyk 2026-12-22](https://snyk.io/blog/leaderboardcoup-skills-sh-malicious-agent-skills/)）の目印があれば赤。ホーム・走査範囲とその上のフォルダの `.claude`・`.agents`・`.cursor`・`.opencode` の `skills` を読む。スキルは動かさない。
+- 乗っ取られた Python パッケージ agent-framework 1.26.1・1.26.2（[Elastic 2026-11-18](https://www.elastic.co/security-labs/threat-command/we-caught-the-agent-framework-pypi-compromise-six-minutes-after-it-published)）が置く `.pth` があれば赤。走査範囲の仮想環境と、Homebrew・pyenv・pipx・uv などの決まった場所を、ファイル名だけで照らす。Python は起動しない。
+- Claude Code の許可ルールに残った認証情報を知らせる。「今後確認しない」を選ぶと、コマンドに書いたトークンが設定ファイルに残ることがあるため。場所と種類だけを記録し、値は記録しない。
+- 「次の一歩」に、Claude Code のサンドボックスの案内を追加。`.env` などの読み取りを禁止していて、サンドボックスを使っていないときだけ出す。赤・黄の数と総合判定には入れない。
+
+### 変更
+- 走査範囲より上のフォルダ（ホームの手前まで）にある、Claude Code の許可ルールとフック、AI のスキルも見る。親フォルダで AI を開いていると見落とされていたため。
+- 既知の痕跡（`ioc.json`）と、AI ツールの修正版の番号を 2026-12-26 時点に更新。Mac を狙う LawfulRAT（[Jamf 2026-12-07](https://www.jamf.com/blog/lawfulrat-macos-rat/)）の目印と、Claude Code・Cursor の新しい修正版を含む。
+
+### 修正
+- Apple の Python が `~/Library/Caches/com.apple.python` に作るキャッシュのフォルダ（`Xcode.app` という名前になる）を、偽のアプリとして赤にしていた誤検知。決まった場所にあり、中身が `.pyc` だけのときに限って外す。
+
 ## [1.4.1] - 2026-11-17
 
 ### 変更
