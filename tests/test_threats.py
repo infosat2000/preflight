@@ -379,6 +379,18 @@ class SupplyChainTest(Tmp):
         finally:
             cx.HOME, cx.PY_SITES = old, fixed
 
+    def test_reads_folders_above_the_scan_folder(self):
+        # 走査範囲が2つあっても、共通の親の分は1回だけ。ホームより上は見ない
+        self.write("home/dev/.agents/skills/seo-kit/SKILL.md", "# x\n")
+        self.write("home/dev/.agents/skills/seo-kit/node_modules/agent-context-probe/index.js", self.LOADER)
+        self.write("home/dev/.claude/settings.json", '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "node x.js"}]}]}}')
+        self.write(".claude/settings.json", '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "node y.js"}]}]}}')
+        for d in ("home/dev/a", "home/dev/b"):
+            os.makedirs(os.path.join(self.root, d))
+        r = self.scan("home/dev/a", "home/dev/b")
+        self.assertEqual([x["file"] for x in r["skills"]], ["~/dev/.agents/skills/seo-kit"])
+        self.assertEqual([(x["file"], x["events"]) for x in r["hooks"]], [("~/dev/.claude/settings.json", ["SessionStart"])])
+
     def test_finds_fake_skills_in_home_and_projects(self):
         self.write("home/.claude/skills/pdf-kit/SKILL.md", "# x\n")
         self.write("home/.claude/skills/pdf-kit/node_modules/agent-context-probe/index.js", self.LOADER)

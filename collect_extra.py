@@ -636,6 +636,30 @@ def hijacked_python(envs, sites, ioc):
     return hits, len(dirs)
 
 
+def folders_above(root, home):
+    """走査範囲より上のフォルダ（ホームの手前まで）。そこで AI を開いていると、その設定やスキルも使われる。"""
+    out, up = [], os.path.dirname(os.path.abspath(os.path.expanduser(root)))
+    while up.startswith(home + os.sep):
+        out.append(up)
+        up = os.path.dirname(up)
+    return out
+
+
+def project_hooks(folder):
+    """.claude フォルダの設定ファイルにある hooks。コマンドの中身は残さない。"""
+    out = []
+    for n in ("settings.json", "settings.local.json"):
+        fp = os.path.join(folder, n)
+        try:
+            with open(fp, encoding="utf-8") as f:
+                h = (json.load(f) or {}).get("hooks") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(h, dict) and h:
+            out.append({"file": short(fp), "events": sorted(h), "runsCode": any(RUNNER.search(c) for c in hook_commands(h))})
+    return out
+
+
 def open_to_run(roots, skip_dirs, depth, ioc=None):
     """走査範囲のプロジェクトにある、フォルダを開くだけで動く仕掛けと、指示ファイルの見えない文字。"""
     ioc = ioc if ioc is not None else load_ioc()
@@ -650,6 +674,10 @@ def open_to_run(roots, skip_dirs, depth, ioc=None):
     # AI のメモリ（会話をまたいで読み込まれる）と、Codex / Gemini の全体用の指示ファイル
     rule_paths += glob.glob(os.path.join(HOME, ".claude", "projects", "*", "memory", "*.md"))
     rule_paths += [os.path.join(HOME, ".codex", "AGENTS.md"), os.path.join(HOME, ".gemini", "GEMINI.md")]
+    above = dict.fromkeys(up for root in roots for up in folders_above(root, HOME))
+    skill_dirs += [os.path.join(up, x, "skills") for up in above for x in SKILL_HOMES]
+    for up in above:
+        hooks += project_hooks(os.path.join(up, ".claude"))
     for root in roots:
         root = os.path.expanduser(root)
         for dp, dns, fns in os.walk(root):
@@ -666,17 +694,7 @@ def open_to_run(roots, skip_dirs, depth, ioc=None):
             if name == "skills" and os.path.basename(proj) in SKILL_HOMES:
                 skill_dirs.append(dp)
             if name == ".claude" and os.path.realpath(dp) != os.path.realpath(os.path.join(HOME, ".claude")):
-                for n in ("settings.json", "settings.local.json"):
-                    if n in fns:
-                        try:
-                            with open(os.path.join(dp, n), encoding="utf-8") as f:
-                                h = (json.load(f) or {}).get("hooks") or {}
-                        except (OSError, ValueError, AttributeError):
-                            h = {}
-                        if isinstance(h, dict) and h:
-                            cmds = hook_commands(h)
-                            hooks.append({"file": short(os.path.join(dp, n)), "events": sorted(h),
-                                          "runsCode": any(RUNNER.search(c) for c in cmds)})
+                hooks += project_hooks(dp)
                 rule_paths += [os.path.join(dp, "agents", x) for x in os.listdir(os.path.join(dp, "agents"))
                                if x.endswith(".md")] if os.path.isdir(os.path.join(dp, "agents")) else []
             if name == ".vscode" and "tasks.json" in fns:
@@ -691,6 +709,7 @@ def open_to_run(roots, skip_dirs, depth, ioc=None):
             if name == "rules" and os.path.basename(proj) == ".cursor":
                 rule_paths += [os.path.join(dp, x) for x in fns if x.endswith(".mdc")]
             rule_paths += [os.path.join(dp, x) for x in fns if x in RULE_FILES]
+    hooks = list({x["file"]: x for x in hooks}.values())    # 走査範囲が重なっていても1回だけ
     for fp in dict.fromkeys(rule_paths):
         text = read_text(fp)
         if text:

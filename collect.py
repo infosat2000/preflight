@@ -451,10 +451,8 @@ def claude_settings_files(roots):
     files = [os.path.join(HOME, ".claude", n) for n in ("settings.json", "settings.local.json")]
     for root in roots:
         root = os.path.abspath(os.path.expanduser(root))
-        up = os.path.dirname(root)
-        while up.startswith(HOME + os.sep):
+        for up in collect_extra.folders_above(root, HOME):
             files += [os.path.join(up, ".claude", n) for n in ("settings.json", "settings.local.json")]
-            up = os.path.dirname(up)
         for dp, dns, fns in os.walk(root):
             dns[:] = [d for d in dns if d not in SKIP_DIRS]
             if os.path.basename(dp) == ".claude":
