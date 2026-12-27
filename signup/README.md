@@ -94,7 +94,7 @@ DRY_RUN=1 ./upload-zip.sh HEAD # 置かずに、作った zip を手元で確か
 `wrangler.toml` の `[vars]` に、送信者の住所（`SENDER_ADDRESS`）と問い合わせ先（`CONTACT`）を入れます。`SEND_MODE` は `dry-run` のままにします。
 
 ```sh
-npx wrangler deploy
+./deploy.sh dry-run
 npx wrangler tail   # 申し込みを試すと、送るはずのメールがログに出る
 ```
 
@@ -102,7 +102,7 @@ npx wrangler tail   # 申し込みを試すと、送るはずのメールがロ�
 
 ### 7. 本番にする（最後）
 
-紹介ページから自分のアドレスで申し込み、ログに確認メールが出ることを確かめてから、`SEND_MODE = "live"` にして `npx wrangler deploy` します。自分宛てに確認メール・ダウンロードの案内が届き、専用リンクから zip を受け取れ、配信停止のリンクで止まることを確かめてください。
+紹介ページから自分のアドレスで申し込み、ログに確認メールが出ることを確かめてから、`./deploy.sh live` で本番にします。自分宛てに確認メール・ダウンロードの案内が届き、専用リンクから zip を受け取れ、配信停止のリンクで止まることを確かめてください。
 
 ## 新しい版のお知らせを送る
 
@@ -110,11 +110,11 @@ npx wrangler tail   # 申し込みを試すと、送るはずのメールがロ�
 
 1. 文面は `src/emails.js` の `NEWS` に、版ごとに日本語と英語で書く。`notBefore` には、その版を main に入れた時刻を書く。
 2. 配る zip を新しい版に置き換える（`./upload-zip.sh`）。**R2 の zip が `notBefore` より後に置き換わるまでは、1通も送りません。** 古い zip のリンクを配らないためです。
-3. いま本番で使っている値に `NEWS` を足して入れ直す。本番の値は `wrangler.toml` に書いていないので、`--var` で毎回渡します（渡さないと試し運転に戻ります）。
+3. `wrangler.toml` の `NEWS` にその版を書き、本番として入れ直す。
 
 ```sh
-npx wrangler deploy --var SEND_MODE:live --var SOURCE_URL:https://github.com/infosat2000/preflight \
-  --var ALLOWED_ORIGINS:https://blackboxblast.com --var NEWS:1.2.0
+./deploy.sh check   # 本番の値で組み立てて確かめるだけ。入れ直さない
+./deploy.sh live    # 本番として入れ直す。次の毎時17分から、お知らせが送られる
 ```
 
 そのあとは毎時の cron が、1回に `NEWS_PER_RUN` 通（初めは3通。1日で最大72通）ずつ送ります。送った人は `events` に `send` / `news:1.2.0` と残るので、二度は送りません。送り終わったかは次で確かめられます。
@@ -129,7 +129,19 @@ npx wrangler d1 execute preflight-signup --remote --command "SELECT lang, COUNT(
 - 配信を止めた人と、確認を済ませていない人。
 - zip を置き換えた後に登録した人と、置き換えた後に新しいリンクを受け取った人（もう新しい版を持っているため）。
 
-途中で止めたいときは、`NEWS` を渡さずに（上の `--var NEWS:1.2.0` だけを外して）入れ直します。
+途中で止めたいときは、`wrangler.toml` の `NEWS` を空（`""`）にして `./deploy.sh live` で入れ直します。
+
+## 入れ直すとき（配備）
+
+必ず `./deploy.sh` を使います。`npx wrangler deploy` を直接使うと試し運転に戻ってメールが止まるため、`wrangler.toml` の `[build]` で止めています。
+
+| コマンド | すること |
+|---|---|
+| `./deploy.sh check` | 本番の値で組み立てて確かめるだけ。入れ直さない |
+| `./deploy.sh live` | 本番として入れ直す |
+| `./deploy.sh dry-run` | 試し運転に戻す。メールは1通も送らない（困ったときの停止用） |
+
+`live` は、`TEST_ADDRESS` が空でない、`NEWS` の版の文面がない、テストが通らない、のどれかなら入れ直さずに止まります。`live` と `dry-run` は、入れ直した後に動いている値を読み返し、違っていれば失敗で終わります。本番だけの値は `deploy.sh` の先頭にあります。
 
 ## テスト
 
@@ -137,10 +149,10 @@ Node.js 22.5 以降で（D1 の代わりに組み込みの SQLite を使いま�
 
 ```sh
 cd signup
-node --test test/worker.test.mjs
+node --test test/*.test.mjs
 ```
 
-Resend と Turnstile には実際には接続しません。
+Resend、Turnstile、Cloudflare には実際には接続しません。
 
 ## まだ決まっていないこと
 

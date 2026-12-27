@@ -25,11 +25,16 @@ bucket_name = "preflight-downloads"
 [triggers]
 crons = ["17 * * * *"]
 
+# npx wrangler deploy を直接使うと下の [vars] のまま（試し運転）になりメールが止まるので、ここで止める。入れ直しは ./deploy.sh
+[build]
+command = "sh ./deploy.sh guard"
+
+# 本番だけの値（SEND_MODE、SOURCE_URL、ALLOWED_ORIGINS）は deploy.sh にある
 [vars]
-SEND_MODE = "dry-run"   # 準備がすべて済んだら最後に "live" にする。それまではメールを送らない
+SEND_MODE = "dry-run"   # ここは変えない。本番は ./deploy.sh live が "live" を渡す
 PUBLIC_BASE = "https://signup.forestlife.dev"
 SITE_BASE = "https://blackboxblast.com"
-ALLOWED_ORIGINS = "https://blackboxblast.com,https://feat-preflight-page.blackbox-blast.pages.dev"   # 2つ目は試し用のプレビュー。公開のときに外す
+ALLOWED_ORIGINS = "https://blackboxblast.com,https://feat-preflight-page.blackbox-blast.pages.dev"   # 2つ目は試し用のプレビュー。本番では deploy.sh が外す
 MAIL_FROM = "Blackbox Blast（FOREST LIFE*） <preflight@send.forestlife.dev>"
 MAIL_REPLY_TO = "info.forestlife.ai@gmail.com"   # forestlife.dev は受信できないので、返信はここへ
 SENDER_NAME = "FOREST LIFE*"
@@ -38,7 +43,7 @@ CONTACT = "info.forestlife.ai@gmail.com"
 DOWNLOAD_KEY = "latest/Preflight.zip"   # R2 の中で、いま配る zip。upload-zip.sh が置き換える
 DOWNLOAD_NAME = "BB-Preflight.zip"       # 受け取った人の手元での名前
 TEST_ADDRESS = ""                       # 試し運転のときだけ、このアドレス宛てのリンクをログに伏せずに出す。本番の前に空に戻す
-SOURCE_URL = ""                         # リポジトリを公開する日に https://github.com/infosat2000/preflight を入れる
+SOURCE_URL = ""                         # 本番では deploy.sh が公開リポジトリの URL を渡す
 NEWS = "1.5.0"                             # 新しい版のお知らせを送るときだけ、その版（例 1.2.0。src/emails.js の NEWS）を入れる
 NEWS_PER_RUN = "3"                      # お知らせを1回（毎時）に何通送るか。Resend の無料枠（1日100通）に収める
 
